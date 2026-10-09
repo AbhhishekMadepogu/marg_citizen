@@ -2,7 +2,8 @@ import { StyleSheet } from 'react-native';
 import { moderateScale } from 'react-native-size-matters';
 import { themeColors as colors } from '../../../utility/constants/themeColors';
 
-const CARD_THUMB_SIZE = moderateScale(56);
+const CARD_THUMB_SIZE = moderateScale(64);
+const COMPLETED_THUMB_SIZE = moderateScale(34);
 
 export default StyleSheet.create({
     container: {
@@ -26,7 +27,7 @@ export default StyleSheet.create({
     subtitle: {
         marginTop: moderateScale(4),
         fontSize: moderateScale(13),
-        color: colors.subtitle,
+        color: colors.primary,
     },
     searchRow: {
         marginTop: moderateScale(16),
@@ -54,21 +55,70 @@ export default StyleSheet.create({
     },
     filterButton: {
         marginLeft: moderateScale(10),
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: moderateScale(1),
+        borderColor: colors.border,
+        borderRadius: moderateScale(12),
+        width: moderateScale(44),
+        height: moderateScale(44),
+    },
+    filterButtonActive: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+    workProgressCard: {
+        marginTop: moderateScale(14),
         flexDirection: 'row',
         alignItems: 'center',
         borderWidth: moderateScale(1),
         borderColor: colors.border,
-        borderRadius: moderateScale(12),
-        paddingHorizontal: moderateScale(14),
-        height: moderateScale(44),
+        borderRadius: moderateScale(14),
+        paddingVertical: moderateScale(10),
+        paddingHorizontal: moderateScale(12),
     },
-    filterButtonIcon: {
+    filterPill: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: moderateScale(1),
+        borderColor: colors.border,
+        borderRadius: moderateScale(10),
+        paddingVertical: moderateScale(8),
         marginRight: moderateScale(6),
     },
-    filterButtonText: {
-        fontSize: moderateScale(13.5),
+    filterPillText: {
+        fontSize: moderateScale(12),
         fontWeight: '700',
+        color: colors.subtitle,
+    },
+    filterPillAllActive: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+    filterPillAllActiveText: {
+        color: colors.white,
+    },
+    filterPillAssignedActive: {
+        backgroundColor: colors.infoBg,
+        borderColor: colors.primary,
+    },
+    filterPillAssignedActiveText: {
         color: colors.primary,
+    },
+    filterPillInProgressActive: {
+        backgroundColor: colors.warningBg,
+        borderColor: colors.warning,
+    },
+    filterPillInProgressActiveText: {
+        color: colors.warning,
+    },
+    filterPillCompletedActive: {
+        backgroundColor: colors.successBg,
+        borderColor: colors.success,
+    },
+    filterPillCompletedActiveText: {
+        color: colors.success,
     },
     centerState: {
         marginTop: moderateScale(40),
@@ -91,7 +141,7 @@ export default StyleSheet.create({
         borderRadius: moderateScale(14),
         padding: moderateScale(12),
         marginHorizontal: moderateScale(20),
-        marginBottom: moderateScale(12),
+        marginTop: moderateScale(14),
     },
     reportCardBody: {
         flexDirection: 'row',
@@ -104,47 +154,9 @@ export default StyleSheet.create({
         marginRight: moderateScale(12),
         backgroundColor: colors.infoBg,
     },
-    reportPhotoFallback: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     reportChevron: {
         marginLeft: moderateScale(6),
-        marginTop: moderateScale(6),
-    },
-    photoCompareRow: {
-        flexDirection: 'row',
-        gap: moderateScale(10),
-        marginBottom: moderateScale(12),
-    },
-    photoCompareColumn: {
-        flex: 1,
-    },
-    photoCompareLabel: {
-        fontSize: moderateScale(11),
-        fontWeight: '600',
-        color: colors.subtitle,
-        marginBottom: moderateScale(6),
-    },
-    photoCompareImageWrapper: {
-        position: 'relative',
-    },
-    photoCompareImage: {
-        width: '100%',
-        aspectRatio: 1,
-        borderRadius: moderateScale(10),
-        backgroundColor: colors.infoBg,
-    },
-    photoExpandBadge: {
-        position: 'absolute',
-        bottom: moderateScale(6),
-        right: moderateScale(6),
-        width: moderateScale(20),
-        height: moderateScale(20),
-        borderRadius: moderateScale(6),
-        backgroundColor: 'rgba(21, 26, 69, 0.55)',
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignSelf: 'center',
     },
     reportInfo: {
         flex: 1,
@@ -206,15 +218,39 @@ export default StyleSheet.create({
         fontSize: moderateScale(12),
         color: colors.subtitle,
     },
+    completedRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: moderateScale(12),
+        paddingTop: moderateScale(12),
+        borderTopWidth: moderateScale(1),
+        borderTopColor: colors.border,
+    },
+    completedRowIcon: {
+        marginRight: moderateScale(6),
+    },
     completedText: {
+        flex: 1,
         fontSize: moderateScale(12),
         fontWeight: '600',
         color: colors.success,
     },
-    expectedCompletionText: {
+    viewPhotoButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    completedThumb: {
+        width: COMPLETED_THUMB_SIZE,
+        height: COMPLETED_THUMB_SIZE,
+        borderRadius: moderateScale(6),
+        marginLeft: moderateScale(8),
+        backgroundColor: colors.infoBg,
+    },
+    viewPhotoText: {
+        marginLeft: moderateScale(8),
         fontSize: moderateScale(12),
-        fontWeight: '600',
-        color: colors.warning,
+        fontWeight: '700',
+        color: colors.primary,
     },
     rejectedText: {
         flex: 1,
@@ -223,13 +259,44 @@ export default StyleSheet.create({
         color: colors.danger,
     },
     footerRow: {
-        marginTop: moderateScale(8),
+        marginTop: moderateScale(20),
         marginHorizontal: moderateScale(20),
+        flexDirection: 'row',
         alignItems: 'center',
     },
+    footerDivider: {
+        flex: 1,
+        height: moderateScale(1),
+        backgroundColor: colors.border,
+    },
     footerText: {
-        marginTop: moderateScale(6),
+        marginHorizontal: moderateScale(10),
         fontSize: moderateScale(12.5),
         color: colors.subtitle,
+    },
+    photoViewerBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(10, 12, 30, 0.92)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    photoViewerCloseButton: {
+        position: 'absolute',
+        top: moderateScale(50),
+        right: moderateScale(20),
+        zIndex: 1,
+    },
+    photoViewerImage: {
+        width: '100%',
+        height: '70%',
+    },
+    photoViewerLoader: {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 });

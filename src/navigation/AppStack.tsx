@@ -8,6 +8,7 @@ import { navigationString } from '../utility/constants/navigationString';
 import { themeColors } from '../utility/constants/themeColors';
 import PreAuthenticationStack from './PreAuthenticationStack';
 import PostAuthenticationTabs from './PostAuthenticationTabs';
+import IssueStatusScreen from '../sections/postAuthentication/IssueStatusScreen';
 
 export default function AppStack() {
     const screenDefaultOptions = useNavigationScreenOptions();
@@ -26,10 +27,16 @@ export default function AppStack() {
         <NavigationContainer>
             <Stack.Navigator screenOptions={screenDefaultOptions}>
                 {isAuthenticated ? (
-                    <Stack.Screen
-                        name={navigationString.PostAuthenticationStack}
-                        component={PostAuthenticationTabs}
-                    />
+                    <>
+                        <Stack.Screen
+                            name={navigationString.PostAuthenticationStack}
+                            component={PostAuthenticationTabs}
+                        />
+                        <Stack.Screen
+                            name={navigationString.IssueStatusScreen}
+                            component={IssueStatusScreen}
+                        />
+                    </>
                 ) : (
                     <Stack.Screen
                         name={navigationString.PreAuthenticationStack}

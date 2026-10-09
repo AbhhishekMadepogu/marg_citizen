@@ -2,6 +2,17 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+// react-native-config: picks the .env file matching the product flavor being
+// built (by prefix match against the Gradle task name, e.g. "installDevDebug"
+// -> "dev") and exposes its keys to JS as `Config.<KEY>` plus BuildConfig/
+// resValue entries on the Android side.
+project.ext.envConfigFiles = [
+    dev : ".env.dev",
+    qa  : ".env.qa",
+    prod: ".env.prod",
+]
+apply from: "../../node_modules/react-native-config/android/dotenv.gradle"
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -78,6 +89,11 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.marg_citizen"
+
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "com.marg_citizen"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -85,6 +101,25 @@ android {
         versionCode 1
         versionName "1.0"
     }
+
+    flavorDimensions "environment"
+    productFlavors {
+        dev {
+            dimension "environment"
+            applicationIdSuffix ".dev"
+            resValue "string", "app_name", "dev-marg"
+        }
+        qa {
+            dimension "environment"
+            applicationIdSuffix ".qa"
+            resValue "string", "app_name", "qa-marg"
+        }
+        prod {
+            dimension "environment"
+            resValue "string", "app_name", "marg"
+        }
+    }
+
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -104,6 +139,16 @@ android {
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+// Names the output APK after its flavor + build type (e.g. "dev-release.apk",
+// "qa-debug.apk") instead of the generic "app-<flavor>-<buildType>.apk", so
+// the three build variants are easy to tell apart once copied out of
+// android/app/build/outputs/apk/.
+android.applicationVariants.all { variant ->
+    variant.outputs.all { output ->
+        outputFileName = "${variant.flavorName}-${variant.buildType.name}.apk"
     }
 }
 

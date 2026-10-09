@@ -24,10 +24,16 @@ export default StyleSheet.create({
     background: {
         height: HERO_HEIGHT,
     },
+    backgroundCompact: {
+        height: moderateScale(90),
+    },
     headerContent: {
         flex: 1,
         alignItems: 'center',
         paddingTop: moderateScale(54),
+    },
+    headerContentCompact: {
+        paddingTop: moderateScale(16),
     },
     logoRow: {
         flexDirection: 'row',
@@ -56,6 +62,12 @@ export default StyleSheet.create({
         fontWeight: '600',
         color: colors.navy,
     },
+    backButton: {
+        position: 'absolute',
+        top: moderateScale(16),
+        left: moderateScale(16),
+        zIndex: 1,
+    },
     card: {
         flex: 1,
         marginTop: moderateScale(-32),
@@ -73,6 +85,9 @@ export default StyleSheet.create({
         width: WIDTH,
         alignSelf: 'center'
     },
+    cardCompact: {
+        paddingTop: moderateScale(24),
+    },
     iconCircle: {
         position: 'absolute',
         top: moderateScale(-32),
@@ -88,6 +103,12 @@ export default StyleSheet.create({
         shadowRadius: moderateScale(8),
         elevation: moderateScale(6),
     },
+    iconCircleCompact: {
+        top: moderateScale(-24),
+        width: moderateScale(48),
+        height: moderateScale(48),
+        borderRadius: moderateScale(24),
+    },
     title: {
         fontSize: moderateScale(24),
         fontWeight: '800',
@@ -97,6 +118,16 @@ export default StyleSheet.create({
         marginTop: moderateScale(8),
         fontSize: moderateScale(14),
         color: colors.subtitle,
+        textAlign: 'center',
+    },
+    subtitleCompact: {
+        marginTop: moderateScale(4),
+    },
+    verifyOtpPhoneNumber: {
+        marginTop: moderateScale(2),
+        fontSize: moderateScale(15),
+        fontWeight: '800',
+        color: colors.navy,
         textAlign: 'center',
     },
     inputRow: {
@@ -109,6 +140,9 @@ export default StyleSheet.create({
         borderRadius: moderateScale(14),
         paddingHorizontal: moderateScale(16),
         height: moderateScale(56),
+    },
+    inputRowCompact: {
+        marginTop: moderateScale(14),
     },
     phoneGlyph: {
         fontSize: moderateScale(18),
@@ -146,6 +180,9 @@ export default StyleSheet.create({
         borderRadius: moderateScale(14),
         padding: moderateScale(16),
     },
+    infoBannerCompact: {
+        marginTop: moderateScale(10),
+    },
     infoIconCircle: {
         width: moderateScale(22),
         height: moderateScale(22),
@@ -177,6 +214,9 @@ export default StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    sendButtonCompact: {
+        marginTop: moderateScale(14),
+    },
     sendButtonDisabled: {
         backgroundColor: colors.primaryDisabled,
     },
@@ -190,6 +230,9 @@ export default StyleSheet.create({
         width: '100%',
         flexDirection: 'row',
         justifyContent: 'space-between',
+    },
+    otpRowCompact: {
+        marginTop: moderateScale(14),
     },
     otpBox: {
         width: moderateScale(44),
@@ -209,6 +252,9 @@ export default StyleSheet.create({
     resendRow: {
         marginTop: moderateScale(20),
         alignItems: 'center',
+    },
+    resendRowCompact: {
+        marginTop: moderateScale(10),
     },
     resendText: {
         fontSize: moderateScale(14),

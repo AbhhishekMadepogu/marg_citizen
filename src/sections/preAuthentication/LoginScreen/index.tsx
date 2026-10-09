@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
     Image,
     ImageBackground,
+    Keyboard,
     KeyboardAvoidingView,
     NativeSyntheticEvent,
     Platform,
@@ -13,6 +14,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Icon from 'react-native-vector-icons/Feather';
 import LockIcon from '../../../assets/icons/lock';
 import margLogo from '../../../assets/icons/margLogo';
 import { useAuth } from '../../../hooks/useAuth';
@@ -40,7 +42,9 @@ export default function LoginScreen() {
     const [secondsLeft, setSecondsLeft] = useState(RESEND_OTP_SECONDS);
     const [resendKey, setResendKey] = useState(0);
     const [apiError, setApiError] = useState<string | null>(null);
+    const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
     const otpInputRefs = useRef<Array<TextInput | null>>([]);
+    const scrollViewRef = useRef<ScrollView | null>(null);
     const { requestOtp, login, isRequestingOtp, isLoggingIn } = useAuth();
 
     const isMobileNumberValid = mobileNumber.length === MOBILE_NUMBER_LENGTH;
@@ -67,8 +71,20 @@ export default function LoginScreen() {
     useEffect(() => {
         if (otpSent) {
             otpInputRefs.current[0]?.focus();
+            scrollViewRef.current?.scrollToEnd({ animated: true });
         }
     }, [otpSent]);
+
+    useEffect(() => {
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+        const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+        return () => {
+            showSub.remove();
+            hideSub.remove();
+        };
+    }, []);
 
     const handleSendOtp = async () => {
         if (!isMobileNumberValid) {
@@ -82,6 +98,15 @@ export default function LoginScreen() {
         } catch (error) {
             setApiError(error instanceof Error ? error.message : 'Failed to send OTP.');
         }
+    };
+
+    // Lets the user go back and fix a mistyped number — the mobile number
+    // field keeps its value (it's not cleared) so they can edit it in place
+    // rather than retyping it from scratch, then hit Send OTP again.
+    const handleEditMobileNumber = () => {
+        setOtpSent(false);
+        setOtp(Array(OTP_LENGTH).fill(''));
+        setApiError(null);
     };
 
     const handleResendOtp = async () => {
@@ -137,14 +162,19 @@ export default function LoginScreen() {
             style={styles.container}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <ScrollView
+                ref={scrollViewRef}
                 contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}>
                 <ImageBackground
                     source={backgroundImage}
-                    style={styles.background}
+                    style={[styles.background, isKeyboardVisible && styles.backgroundCompact]}
                     resizeMode="cover">
-                    <View style={styles.headerContent}>
+                    <View
+                        style={[
+                            styles.headerContent,
+                            isKeyboardVisible && styles.headerContentCompact,
+                        ]}>
                         <Image
                             source={margLogo}
                             style={styles.logoImage}
@@ -154,17 +184,33 @@ export default function LoginScreen() {
                     </View>
                 </ImageBackground>
 
-                <View style={styles.card}>
-                    <View style={styles.iconCircle}>
-                        <LockIcon size={moderateScale(72)} />
+                <View style={[styles.card, isKeyboardVisible && styles.cardCompact]}>
+                    {otpSent ? (
+                        <TouchableOpacity
+                            style={styles.backButton}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            onPress={handleEditMobileNumber}>
+                            <Icon name="arrow-left" size={22} color={themeColors.primary} />
+                        </TouchableOpacity>
+                    ) : null}
+
+                    <View style={[styles.iconCircle, isKeyboardVisible && styles.iconCircleCompact]}>
+                        <LockIcon size={moderateScale(isKeyboardVisible ? 48 : 72)} />
                     </View>
 
                     {otpSent ? (
                         <>
                             <Text style={styles.title}>{appString.loginScreen.verifyOtpTitle}</Text>
-                            <Text style={styles.subtitle}>{appString.loginScreen.verifyOtpSubtitle}</Text>
+                            <Text
+                                style={[
+                                    styles.subtitle,
+                                    isKeyboardVisible && styles.subtitleCompact,
+                                ]}>
+                                {appString.loginScreen.verifyOtpSubtitle}
+                            </Text>
+                            <Text style={styles.verifyOtpPhoneNumber}>{fullPhoneNumber}</Text>
 
-                            <View style={styles.otpRow}>
+                            <View style={[styles.otpRow, isKeyboardVisible && styles.otpRowCompact]}>
                                 {otp.map((digit, index) => (
                                     <TextInput
                                         key={index}
@@ -176,7 +222,10 @@ export default function LoginScreen() {
                                         value={digit}
                                         onChangeText={text => handleOtpChange(text, index)}
                                         onKeyPress={event => handleOtpKeyPress(event, index)}
-                                        onFocus={() => setFocusedOtpIndex(index)}
+                                        onFocus={() => {
+                                            setFocusedOtpIndex(index);
+                                            scrollViewRef.current?.scrollToEnd({ animated: true });
+                                        }}
                                         onBlur={() => setFocusedOtpIndex(null)}
                                         keyboardType="number-pad"
                                         maxLength={1}
@@ -185,7 +234,11 @@ export default function LoginScreen() {
                                 ))}
                             </View>
 
-                            <View style={styles.resendRow}>
+                            <View
+                                style={[
+                                    styles.resendRow,
+                                    isKeyboardVisible && styles.resendRowCompact,
+                                ]}>
                                 {secondsLeft > 0 ? (
                                     <Text style={styles.resendText}>
                                         {appString.loginScreen.resendOtpPrefix}
@@ -203,6 +256,7 @@ export default function LoginScreen() {
                             <TouchableOpacity
                                 style={[
                                     styles.sendButton,
+                                    isKeyboardVisible && styles.sendButtonCompact,
                                     (!isOtpComplete || isLoggingIn) && styles.sendButtonDisabled,
                                 ]}
                                 activeOpacity={0.85}
@@ -216,9 +270,15 @@ export default function LoginScreen() {
                     ) : (
                         <>
                             <Text style={styles.title}>{appString.loginScreen.title}</Text>
-                            <Text style={styles.subtitle}>{appString.loginScreen.subtitle}</Text>
+                            <Text
+                                style={[
+                                    styles.subtitle,
+                                    isKeyboardVisible && styles.subtitleCompact,
+                                ]}>
+                                {appString.loginScreen.subtitle}
+                            </Text>
 
-                            <View style={styles.inputRow}>
+                            <View style={[styles.inputRow, isKeyboardVisible && styles.inputRowCompact]}>
                                 <Text style={styles.phoneGlyph}>{appString.loginScreen.phoneIcon}</Text>
                                 <Text style={styles.countryCode}>{appString.loginScreen.countryCode}</Text>
                                 <Text style={styles.chevron}>{appString.loginScreen.chevronIcon}</Text>
@@ -231,13 +291,18 @@ export default function LoginScreen() {
                                     maxLength={MOBILE_NUMBER_LENGTH}
                                     value={mobileNumber}
                                     onChangeText={text => setMobileNumber(text.replace(/[^0-9]/g, ''))}
+                                    onFocus={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
                                     returnKeyType="done"
                                     enablesReturnKeyAutomatically
                                     onSubmitEditing={handleSendOtp}
                                 />
                             </View>
 
-                            <View style={styles.infoBanner}>
+                            <View
+                                style={[
+                                    styles.infoBanner,
+                                    isKeyboardVisible && styles.infoBannerCompact,
+                                ]}>
                                 <View style={styles.infoIconCircle}>
                                     <Text style={styles.infoIconGlyph}>{appString.loginScreen.infoIcon}</Text>
                                 </View>
@@ -249,6 +314,7 @@ export default function LoginScreen() {
                             <TouchableOpacity
                                 style={[
                                     styles.sendButton,
+                                    isKeyboardVisible && styles.sendButtonCompact,
                                     (!isMobileNumberValid || isRequestingOtp) && styles.sendButtonDisabled,
                                 ]}
                                 activeOpacity={0.85}

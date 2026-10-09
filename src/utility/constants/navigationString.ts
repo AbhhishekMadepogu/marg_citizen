@@ -7,5 +7,6 @@ export const navigationString = {
     PostAuthenticationTabs: 'PostAuthenticationTabs',
     HistoryScreen: 'HistoryScreen',
     reportIssueScreen: 'Report Issue',
-    profileScreen: 'ProfileScreen'
+    profileScreen: 'ProfileScreen',
+    IssueStatusScreen: 'IssueStatusScreen'
 }

@@ -1,77 +1,34 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+    ActivityIndicator,
     FlatList,
     Image,
-    ImageStyle,
-    StyleProp,
+    LayoutAnimation,
+    Modal,
+    Platform,
     Text,
     TextInput,
     TouchableOpacity,
+    UIManager,
     View,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { NavigationProp, useFocusEffect, useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/Feather';
 import Hero from '../../../components/Hero';
+import ReportCardSkeleton from '../../../components/ReportCardSkeleton';
+import ReportPhoto from '../../../components/ReportPhoto';
 import { useAuth } from '../../../hooks/useAuth';
-import { getIssueMediaUrl, MyReport, useIssue } from '../../../hooks/useIssue';
+import { getIssueMediaUrl, MyReport, MyReportStatus, useMyReports } from '../../../hooks/useIssue';
 import { appString } from '../../../utility/constants/appString';
+import { navigationString } from '../../../utility/constants/navigationString';
 import { themeColors } from '../../../utility/constants/themeColors';
+import { formatDateTime } from '../../../utility/helper/date';
 import styles from './styles';
-
-// Wraps the /media/{issue_id}/{type} image with a fallback: that endpoint
-// 404s until a photo of that type actually exists (e.g. "after" before the
-// issue is resolved), so a load failure falls back to a placeholder icon
-// rather than a broken image box.
-type ReportPhotoProps = {
-    uri: string;
-    authHeader?: string;
-    style: StyleProp<ImageStyle>;
-};
-
-const ReportPhoto = ({ uri, authHeader, style }: ReportPhotoProps) => {
-    const [failed, setFailed] = useState(false);
-
-    if (failed) {
-        return (
-            <View style={[style, styles.reportPhotoFallback]}>
-                <Icon name="image" size={18} color={themeColors.subtitle} />
-            </View>
-        );
-    }
-
-    return (
-        <Image
-            source={{ uri, headers: authHeader ? { Authorization: authHeader } : undefined }}
-            style={style}
-            resizeMode="cover"
-            onError={() => setFailed(true)}
-        />
-    );
-};
-
-const MONTH_NAMES = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-const formatDate = (iso: string) => {
-    const date = new Date(iso);
-    return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
-};
-
-const formatDateTime = (iso: string) => {
-    const date = new Date(iso);
-    const hours24 = date.getHours();
-    const hours = hours24 % 12 || 12;
-    const minutes = String(date.getMinutes()).padStart(2, '0');
-    const period = hours24 >= 12 ? 'PM' : 'AM';
-    return `${formatDate(iso)}, ${hours}:${minutes} ${period}`;
-};
 
 type StatusMeta = { badgeStyle: object; textStyle: object; label: string };
 
 // Only REPORTED has been observed from the API so far; the rest are
-// inferred from accepted_at/eta_date/resolved_at/rejection_reason existing
+// inferred from assigned_at/eta_date/resolved_at/rejection_reason existing
 // on the response shape. getStatusMeta() falls back to a neutral style for
 // any status string not listed here, so an unmapped value never crashes.
 const STATUS_META: Partial<Record<string, StatusMeta>> = {
@@ -109,78 +66,140 @@ const getStatusMeta = (status: string): StatusMeta =>
         label: status,
     };
 
+// The work-progress filter pills shown under the search bar when the filter
+// button is toggled on. "Assigned" buckets both REPORTED (freshly submitted,
+// not yet accepted) and ASSIGNED together since STATUS_META already
+// displays both under the "Assigned" label.
+type WorkFilter = 'ALL' | 'ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED';
+
+const WORK_FILTERS: {
+    key: WorkFilter;
+    label: string;
+    statuses: MyReportStatus[] | null;
+    activeStyle: object;
+    activeTextStyle: object;
+}[] = [
+    { key: 'ALL', label: appString.historyScreen.filterAll, statuses: null, activeStyle: styles.filterPillAllActive, activeTextStyle: styles.filterPillAllActiveText },
+    { key: 'ASSIGNED', label: appString.historyScreen.statusAssigned, statuses: ['REPORTED', 'ASSIGNED'], activeStyle: styles.filterPillAssignedActive, activeTextStyle: styles.filterPillAssignedActiveText },
+    { key: 'IN_PROGRESS', label: appString.historyScreen.statusInProgress, statuses: ['IN_PROGRESS'], activeStyle: styles.filterPillInProgressActive, activeTextStyle: styles.filterPillInProgressActiveText },
+    { key: 'COMPLETED', label: appString.historyScreen.statusCompleted, statuses: ['RESOLVED'], activeStyle: styles.filterPillCompletedActive, activeTextStyle: styles.filterPillCompletedActiveText },
+];
+
+// Number of placeholder cards shown while the first load is in flight —
+// enough to fill the screen below the header on a typical phone.
+const SKELETON_CARD_COUNT = 4;
+const SKELETON_CARDS = Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
+    <ReportCardSkeleton key={index} index={index} />
+));
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
 export default function HistoryScreen() {
+    const navigation = useNavigation<NavigationProp<Record<string, object | undefined>>>();
     const { accessToken } = useAuth();
-    const { myReports, isLoadingMyReports, myReportsError, loadMyReports } = useIssue();
+    const {
+        data: myReportsData,
+        isFetching: isFetchingMyReports,
+        error: myReportsError,
+        refetch: refetchMyReports,
+    } = useMyReports();
+    const myReports = useMemo(() => myReportsData ?? [], [myReportsData]);
+    // "Fetching with nothing to show yet" rather than isPending, so tapping
+    // retry after an error brings the skeleton cards back too.
+    const isLoadingMyReports = isFetchingMyReports && !myReportsData;
+    // Tracks only user-initiated pull-to-refresh, so background refetches
+    // (tab focus, cache invalidation after a new report) update the list
+    // silently instead of flashing the refresh spinner.
+    const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+    const hasFocusedOnceRef = useRef(false);
     const [searchQuery, setSearchQuery] = useState('');
+    const [workFilter, setWorkFilter] = useState<WorkFilter>('ALL');
+    const [isWorkProgressVisible, setIsWorkProgressVisible] = useState(false);
+    const [isSearchFocused, setIsSearchFocused] = useState(false);
+    const [viewingPhotoUri, setViewingPhotoUri] = useState<string | null>(null);
+    const [isViewingPhotoLoading, setIsViewingPhotoLoading] = useState(false);
     const authHeader = accessToken ? `Bearer ${accessToken}` : undefined;
 
-    // Refetch every time this tab gains focus (not just on first mount) so a
-    // report just filed from the Report Issue tab shows up immediately.
+    const openPhotoViewer = (uri: string) => {
+        setIsViewingPhotoLoading(true);
+        setViewingPhotoUri(uri);
+    };
+
+    const toggleWorkProgress = () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setIsWorkProgressVisible(visible => !visible);
+    };
+
+    const handleSearchFocus = () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setIsSearchFocused(true);
+    };
+
+    const handleSearchBlur = () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setIsSearchFocused(false);
+    };
+
+    const handlePullRefresh = async () => {
+        setIsPullRefreshing(true);
+        try {
+            await refetchMyReports();
+        } finally {
+            setIsPullRefreshing(false);
+        }
+    };
+
+    // Refetch whenever the tab regains focus so status changes made by field
+    // staff show up without a manual refresh. The first focus is skipped —
+    // the query already fetches on mount. (A report filed from the Report
+    // Issue tab is covered separately: that mutation invalidates this query.)
     useFocusEffect(
         useCallback(() => {
-            loadMyReports();
-            // eslint-disable-next-line react-hooks/exhaustive-deps
-        }, []),
+            if (!hasFocusedOnceRef.current) {
+                hasFocusedOnceRef.current = true;
+                return;
+            }
+            refetchMyReports();
+        }, [refetchMyReports]),
     );
 
     const filteredReports = useMemo(() => {
+        const activeFilter = WORK_FILTERS.find(filter => filter.key === workFilter);
         const query = searchQuery.trim().toLowerCase();
-        if (!query) {
-            return myReports;
-        }
-        return myReports.filter(
-            report =>
+
+        return myReports.filter(report => {
+            if (activeFilter?.statuses && !activeFilter.statuses.includes(report.status)) {
+                return false;
+            }
+            if (!query) {
+                return true;
+            }
+            return (
                 report.categoryName.toLowerCase().includes(query) ||
-                report.address?.toLowerCase().includes(query),
-        );
-    }, [myReports, searchQuery]);
+                report.address?.toLowerCase().includes(query)
+            );
+        });
+    }, [myReports, searchQuery, workFilter]);
 
     const renderReportCard = ({ item: report }: { item: MyReport }) => {
         const statusMeta = getStatusMeta(report.status);
         const locationText = report.address ?? `${report.lat.toFixed(5)}, ${report.lng.toFixed(5)}`;
-        const isResolved = report.status === 'RESOLVED';
 
         return (
-            <View style={styles.reportCard}>
-                {isResolved ? (
-                    <View style={styles.photoCompareRow}>
-                        <View style={styles.photoCompareColumn}>
-                            <Text style={styles.photoCompareLabel}>
-                                {appString.historyScreen.beforePhotoLabel}
-                            </Text>
-                            <ReportPhoto
-                                uri={getIssueMediaUrl(report.id, 'before')}
-                                authHeader={authHeader}
-                                style={styles.photoCompareImage}
-                            />
-                        </View>
-                        <View style={styles.photoCompareColumn}>
-                            <Text style={styles.photoCompareLabel}>
-                                {appString.historyScreen.afterPhotoLabel}
-                            </Text>
-                            <View style={styles.photoCompareImageWrapper}>
-                                <ReportPhoto
-                                    uri={getIssueMediaUrl(report.id, 'after')}
-                                    authHeader={authHeader}
-                                    style={styles.photoCompareImage}
-                                />
-                                <View style={styles.photoExpandBadge}>
-                                    <Icon name="maximize-2" size={10} color={themeColors.white} />
-                                </View>
-                            </View>
-                        </View>
-                    </View>
-                ) : null}
-
+            <TouchableOpacity
+                style={styles.reportCard}
+                activeOpacity={0.8}
+                onPress={() =>
+                    navigation.navigate(navigationString.IssueStatusScreen, { report })
+                }>
                 <View style={styles.reportCardBody}>
-                    {!isResolved ? (
-                        <ReportPhoto
-                            uri={getIssueMediaUrl(report.id, 'before')}
-                            authHeader={authHeader}
-                            style={styles.reportThumb}
-                        />
-                    ) : null}
+                    <ReportPhoto
+                        uri={getIssueMediaUrl(report.id, 'before')}
+                        authHeader={authHeader}
+                        style={styles.reportThumb}
+                    />
                     <View style={styles.reportInfo}>
                         <View style={styles.reportTopRow}>
                             <Text style={styles.reportTitle}>{report.categoryName}</Text>
@@ -198,7 +217,7 @@ export default function HistoryScreen() {
                                 color={themeColors.subtitle}
                                 style={styles.reportMetaIcon}
                             />
-                            <Text style={styles.reportMetaText}>{report.address ?? locationText}</Text>
+                            <Text style={styles.reportMetaText}>{locationText}</Text>
                         </View>
 
                         <View style={styles.reportMetaRow}>
@@ -213,59 +232,55 @@ export default function HistoryScreen() {
                                 {formatDateTime(report.createdAt)}
                             </Text>
                         </View>
-
-                        {report.status === 'RESOLVED' && report.resolvedAt ? (
-                            <View style={styles.reportMetaRow}>
-                                <Icon
-                                    name="check-circle"
-                                    size={12}
-                                    color={themeColors.success}
-                                    style={styles.reportMetaIcon}
-                                />
-                                <Text style={styles.completedText}>
-                                    {appString.historyScreen.completedOnPrefix}
-                                    {formatDateTime(report.resolvedAt)}
-                                </Text>
-                            </View>
-                        ) : null}
-
-                        {report.status === 'IN_PROGRESS' && report.etaDate ? (
-                            <View style={styles.reportMetaRow}>
-                                <Icon
-                                    name="clock"
-                                    size={12}
-                                    color={themeColors.warning}
-                                    style={styles.reportMetaIcon}
-                                />
-                                <Text style={styles.expectedCompletionText}>
-                                    {appString.historyScreen.expectedCompletionPrefix}
-                                    {formatDate(report.etaDate)}
-                                </Text>
-                            </View>
-                        ) : null}
-
-                        {report.status === 'REJECTED' && report.rejectionReason ? (
-                            <View style={styles.reportMetaRow}>
-                                <Icon
-                                    name="x-circle"
-                                    size={12}
-                                    color={themeColors.danger}
-                                    style={styles.reportMetaIcon}
-                                />
-                                <Text style={styles.rejectedText}>{report.rejectionReason}</Text>
-                            </View>
-                        ) : null}
                     </View>
-                    {!isResolved ? (
-                        <Icon
-                            name="chevron-right"
-                            size={18}
-                            color={themeColors.subtitle}
-                            style={styles.reportChevron}
-                        />
-                    ) : null}
+                    <Icon
+                        name="chevron-right"
+                        size={18}
+                        color={themeColors.subtitle}
+                        style={styles.reportChevron}
+                    />
                 </View>
-            </View>
+
+                {report.status === 'RESOLVED' && report.resolvedAt ? (
+                    <View style={styles.completedRow}>
+                        <Icon
+                            name="check-circle"
+                            size={14}
+                            color={themeColors.success}
+                            style={styles.completedRowIcon}
+                        />
+                        <Text style={styles.completedText}>
+                            {appString.historyScreen.completedOnPrefix}
+                            {formatDateTime(report.resolvedAt)}
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.viewPhotoButton}
+                            activeOpacity={0.8}
+                            onPress={() => openPhotoViewer(getIssueMediaUrl(report.id, 'after'))}>
+                            <ReportPhoto
+                                uri={getIssueMediaUrl(report.id, 'after')}
+                                authHeader={authHeader}
+                                style={styles.completedThumb}
+                            />
+                            <Text style={styles.viewPhotoText}>
+                                {appString.historyScreen.viewPhotoLink}
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : null}
+
+                {report.status === 'REJECTED' && report.rejectionReason ? (
+                    <View style={styles.completedRow}>
+                        <Icon
+                            name="x-circle"
+                            size={14}
+                            color={themeColors.danger}
+                            style={styles.completedRowIcon}
+                        />
+                        <Text style={styles.rejectedText}>{report.rejectionReason}</Text>
+                    </View>
+                ) : null}
+            </TouchableOpacity>
         );
     };
 
@@ -277,11 +292,11 @@ export default function HistoryScreen() {
                 renderItem={renderReportCard}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
-                refreshing={isLoadingMyReports}
-                onRefresh={loadMyReports}
+                refreshing={isPullRefreshing}
+                onRefresh={handlePullRefresh}
                 ListHeaderComponent={
                     <>
-                        <Hero />
+                        {isSearchFocused ? null : <Hero />}
                         <View style={styles.content}>
                             <Text style={styles.title}>{appString.historyScreen.title}</Text>
                             <Text style={styles.subtitle}>{appString.historyScreen.subtitle}</Text>
@@ -300,33 +315,64 @@ export default function HistoryScreen() {
                                         placeholderTextColor={themeColors.placeholder}
                                         value={searchQuery}
                                         onChangeText={setSearchQuery}
+                                        onFocus={handleSearchFocus}
+                                        onBlur={handleSearchBlur}
                                         returnKeyType="search"
                                     />
                                 </View>
-                                <TouchableOpacity style={styles.filterButton} activeOpacity={0.8}>
+                                <TouchableOpacity
+                                    style={[
+                                        styles.filterButton,
+                                        isWorkProgressVisible && styles.filterButtonActive,
+                                    ]}
+                                    activeOpacity={0.8}
+                                    onPress={toggleWorkProgress}>
                                     <Icon
                                         name="filter"
-                                        size={14}
-                                        color={themeColors.primary}
-                                        style={styles.filterButtonIcon}
+                                        size={16}
+                                        color={isWorkProgressVisible ? themeColors.white : themeColors.primary}
                                     />
-                                    <Text style={styles.filterButtonText}>
-                                        {appString.historyScreen.filterButton}
-                                    </Text>
                                 </TouchableOpacity>
                             </View>
+
+                            {isWorkProgressVisible ? (
+                                <View style={styles.workProgressCard}>
+                                    {WORK_FILTERS.map(filter => {
+                                        const isActive = workFilter === filter.key;
+                                        return (
+                                            <TouchableOpacity
+                                                key={filter.key}
+                                                style={[styles.filterPill, isActive && filter.activeStyle]}
+                                                activeOpacity={0.8}
+                                                onPress={() => setWorkFilter(filter.key)}
+                                            >
+                                                <Text
+                                                    style={[
+                                                        styles.filterPillText,
+                                                        isActive && filter.activeTextStyle,
+                                                    ]}
+                                                >
+                                                    {filter.label}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+                            ) : null}
                         </View>
                     </>
                 }
                 ListEmptyComponent={
-                    // While loading (initial fetch or pull-to-refresh), the
-                    // FlatList's own `refreshing` spinner already covers it —
-                    // avoid showing a second, redundant one here.
-                    isLoadingMyReports ? null : myReportsError ? (
-                        <TouchableOpacity style={styles.centerState} onPress={loadMyReports}>
+                    // First load (no cached data yet) shows card-shaped
+                    // placeholders; later refetches keep the existing cards
+                    // on screen while they run.
+                    isLoadingMyReports ? (
+                        <>{SKELETON_CARDS}</>
+                    ) : myReportsError ? (
+                        <TouchableOpacity style={styles.centerState} onPress={() => refetchMyReports()}>
                             <Icon name="alert-triangle" size={20} color={themeColors.danger} />
                             <Text style={[styles.centerStateText, styles.centerStateErrorText]}>
-                                {myReportsError}
+                                {myReportsError.message}
                             </Text>
                         </TouchableOpacity>
                     ) : (
@@ -341,14 +387,49 @@ export default function HistoryScreen() {
                 ListFooterComponent={
                     filteredReports.length > 0 ? (
                         <View style={styles.footerRow}>
-                            <Icon name="clipboard" size={16} color={themeColors.subtitle} />
+                            <View style={styles.footerDivider} />
                             <Text style={styles.footerText}>
                                 {appString.historyScreen.noMoreIssues}
                             </Text>
+                            <View style={styles.footerDivider} />
                         </View>
                     ) : null
                 }
             />
+
+            <Modal
+                visible={Boolean(viewingPhotoUri)}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setViewingPhotoUri(null)}>
+                <View style={styles.photoViewerBackdrop}>
+                    <TouchableOpacity
+                        style={styles.photoViewerCloseButton}
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        onPress={() => setViewingPhotoUri(null)}>
+                        <Icon name="x" size={26} color={themeColors.white} />
+                    </TouchableOpacity>
+                    {viewingPhotoUri ? (
+                        <Image
+                            source={{
+                                uri: viewingPhotoUri,
+                                headers: authHeader ? { Authorization: authHeader } : undefined,
+                            }}
+                            style={styles.photoViewerImage}
+                            resizeMode="contain"
+                            resizeMethod="resize"
+                            onLoadEnd={() => setIsViewingPhotoLoading(false)}
+                        />
+                    ) : null}
+                    {isViewingPhotoLoading ? (
+                        <ActivityIndicator
+                            size="large"
+                            color={themeColors.white}
+                            style={styles.photoViewerLoader}
+                        />
+                    ) : null}
+                </View>
+            </Modal>
         </View>
     );
 }

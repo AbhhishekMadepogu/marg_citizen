@@ -15,4 +15,6 @@ export const themeColors = {
   warningBg: '#FFF4E1',
   danger: '#EF4444',
   dangerBg: '#FDECEC',
+  neutralBg: '#F2F3F7',
+  skeleton: '#E9ECF5',
 };

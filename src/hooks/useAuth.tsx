@@ -8,7 +8,9 @@ import React, {
     useRef,
     useState,
 } from 'react';
+import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_BASE_URL } from '../utility/constants/apiConfig';
+import { queryKeys } from '../utility/constants/queryKeys';
 import { extractErrorMessage } from '../utility/api';
 
 // Refresh this many ms before the access token's JWT `exp` claim so a
@@ -89,17 +91,75 @@ const login_type = "CITIZEN"
 const ACCESS_TOKEN_KEY = 'marg_access_token';
 const REFRESH_TOKEN_KEY = 'marg_refresh_token';
 
+// Thrown by refreshSessionApi when the backend rejects the refresh token
+// itself, so the caller can tell "session is dead, log out" apart from a
+// transient network/server failure.
+class SessionExpiredError extends Error {}
+
+type TokenPairResponse = { message: string; access_token: string; refresh_token: string };
+
+const requestOtpApi = async (phone: string): Promise<string> => {
+    const response = await fetch(`${API_BASE_URL}/auth/mobile/otp-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, login_type }),
+    });
+    if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, 'Failed to send OTP.'));
+    }
+    const data: { message: string } = await response.json();
+    return data.message;
+};
+
+const loginApi = async ({ phone, otp }: { phone: string; otp: string }): Promise<TokenPairResponse> => {
+    const response = await fetch(`${API_BASE_URL}/auth/mobile/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, otp, login_type }),
+    });
+    if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, 'Invalid or expired OTP.'));
+    }
+    return response.json();
+};
+
+const refreshSessionApi = async (refreshToken: string): Promise<TokenPairResponse> => {
+    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!response.ok) {
+        const message = await extractErrorMessage(response, 'Failed to refresh session.');
+        throw response.status === 401 ? new SessionExpiredError(message) : new Error(message);
+    }
+    return response.json();
+};
+
+const fetchMeApi = async (token: string): Promise<MobileCurrentUser> => {
+    const response = await fetch(`${API_BASE_URL}/auth/mobile/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, 'Failed to load your profile.'));
+    }
+    const data: { id: string; phone: string; role: string; full_name: string | null } =
+        await response.json();
+    return {
+        id: data.id,
+        phone: data.phone,
+        role: data.role,
+        fullName: data.full_name,
+    };
+};
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+    const queryClient = useQueryClient();
     const [isBootstrapping, setIsBootstrapping] = useState(true);
-    const [isRequestingOtp, setIsRequestingOtp] = useState(false);
-    const [isLoggingIn, setIsLoggingIn] = useState(false);
-    const [isFetchingUser, setIsFetchingUser] = useState(false);
-    const [isRefreshingToken, setIsRefreshingToken] = useState(false);
     const [accessToken, setAccessToken] = useState<string | null>(null);
     const [refreshToken, setRefreshToken] = useState<string | null>(null);
-    const [user, setUser] = useState<MobileCurrentUser | null>(null);
     // In-flight refresh call, shared by concurrent callers (the proactive
     // timer below and authFetch's reactive retry can otherwise both fire at
     // once — since the backend rotates the refresh token, a second call
@@ -107,65 +167,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const refreshPromiseRef = useRef<Promise<RefreshResult> | null>(null);
     const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const requestOtp = useCallback(async (phone: string) => {
-        setIsRequestingOtp(true);
-        try {
-            const response = await fetch(`${API_BASE_URL}/auth/mobile/otp-request`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone, login_type }),
-            });
-            if (!response.ok) {
-                throw new Error(await extractErrorMessage(response, 'Failed to send OTP.'));
-            }
-            const data: { message: string } = await response.json();
-            return data.message;
-        } finally {
-            setIsRequestingOtp(false);
-        }
-    }, []);
+    // The current user lives in the query cache. It's only enabled once a
+    // token is set; bootstrap/login seed it via getMe() first,
+    // and staleTime: Infinity keeps this observer from refetching on top.
+    const { data: user = null } = useQuery({
+        queryKey: queryKeys.me,
+        queryFn: () => fetchMeApi(accessToken as string),
+        enabled: Boolean(accessToken),
+        staleTime: Infinity,
+    });
+    const isFetchingUser = useIsFetching({ queryKey: queryKeys.me }) > 0;
 
-    const getMe = useCallback(async (token?: string): Promise<MobileCurrentUser> => {
-        const authToken = token ?? accessToken;
-        if (!authToken) {
-            throw new Error('Not authenticated.');
-        }
-        setIsFetchingUser(true);
-        try {
-            const response = await fetch(`${API_BASE_URL}/auth/mobile/me`, {
-                headers: { Authorization: `Bearer ${authToken}` },
-            });
-            if (!response.ok) {
-                throw new Error(await extractErrorMessage(response, 'Failed to load your profile.'));
+    const otpMutation = useMutation({ mutationFn: requestOtpApi });
+    const refreshMutation = useMutation({ mutationFn: refreshSessionApi });
+
+    const requestOtp = otpMutation.mutateAsync;
+
+    // Explicit token lets bootstrap/login load the profile before the token
+    // is committed to state (so isAuthenticated flips only once both exist).
+    const getMe = useCallback(
+        (token?: string): Promise<MobileCurrentUser> => {
+            const authToken = token ?? accessToken;
+            if (!authToken) {
+                return Promise.reject(new Error('Not authenticated.'));
             }
-            const data: { id: string; phone: string; role: string; full_name: string | null } =
-                await response.json();
-            const currentUser: MobileCurrentUser = {
-                id: data.id,
-                phone: data.phone,
-                role: data.role,
-                fullName: data.full_name,
-            };
-            setUser(currentUser);
-            return currentUser;
-        } finally {
-            setIsFetchingUser(false);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [accessToken]);
+            return queryClient.query({
+                queryKey: queryKeys.me,
+                queryFn: () => fetchMeApi(authToken),
+                staleTime: 0,
+            });
+        },
+        [accessToken, queryClient],
+    );
 
     const logout = useCallback(async () => {
         await AsyncStorage.removeMany([ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY]);
         setAccessToken(null);
         setRefreshToken(null);
-        setUser(null);
-    }, []);
+        // Drop every cached response (profile, my-reports, …) so a different
+        // citizen logging in on this device never sees the previous one's data.
+        queryClient.clear();
+    }, [queryClient]);
 
     // Rotates the refresh token and issues a new access token. A 401 means
     // the refresh token itself is missing/invalid/expired, so the session
     // can't be salvaged — this is the one place that auto-logs-out, since
     // it's the only signal that actually proves the session is dead (a
     // merely-expired access token is recoverable via this same call).
+    const { mutateAsync: refreshSession } = refreshMutation;
     const refreshAccessToken = useCallback(
         (token?: string): Promise<RefreshResult> => {
             if (refreshPromiseRef.current) {
@@ -177,37 +226,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 if (!currentRefreshToken) {
                     throw new Error('Not authenticated.');
                 }
-                setIsRefreshingToken(true);
+                let data: TokenPairResponse;
                 try {
-                    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ refresh_token: currentRefreshToken }),
-                    });
-                    if (!response.ok) {
-                        if (response.status === 401) {
-                            await logout();
-                        }
-                        throw new Error(
-                            await extractErrorMessage(response, 'Failed to refresh session.'),
-                        );
+                    data = await refreshSession(currentRefreshToken);
+                } catch (error) {
+                    if (error instanceof SessionExpiredError) {
+                        await logout();
                     }
-                    const data: { message: string; access_token: string; refresh_token: string } =
-                        await response.json();
-                    await AsyncStorage.setMany({
-                        [ACCESS_TOKEN_KEY]: data.access_token,
-                        [REFRESH_TOKEN_KEY]: data.refresh_token,
-                    });
-                    setAccessToken(data.access_token);
-                    setRefreshToken(data.refresh_token);
-                    return {
-                        message: data.message,
-                        accessToken: data.access_token,
-                        refreshToken: data.refresh_token,
-                    };
-                } finally {
-                    setIsRefreshingToken(false);
+                    throw error;
                 }
+                await AsyncStorage.setMany({
+                    [ACCESS_TOKEN_KEY]: data.access_token,
+                    [REFRESH_TOKEN_KEY]: data.refresh_token,
+                });
+                setAccessToken(data.access_token);
+                setRefreshToken(data.refresh_token);
+                return {
+                    message: data.message,
+                    accessToken: data.access_token,
+                    refreshToken: data.refresh_token,
+                };
             };
 
             const promise = run().finally(() => {
@@ -216,7 +254,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             refreshPromiseRef.current = promise;
             return promise;
         },
-        [refreshToken, logout],
+        [refreshToken, refreshSession, logout],
     );
 
     // Attaches the current access token and, on a 401, refreshes once and
@@ -249,35 +287,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         [accessToken, refreshToken, refreshAccessToken],
     );
 
-    const login = useCallback(async (phone: string, otp: string): Promise<LoginResult> => {
-        setIsLoggingIn(true);
-        try {
-            const response = await fetch(`${API_BASE_URL}/auth/mobile/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone, otp, login_type }),
-            });
-            if (!response.ok) {
-                throw new Error(await extractErrorMessage(response, 'Invalid or expired OTP.'));
-            }
-            const data: { message: string; access_token: string; refresh_token: string } =
-                await response.json();
+    // The profile fetch is part of the mutation so isPending (the
+    // "Verifying…" state) covers the whole flow, and tokens are only
+    // persisted once the profile has loaded — a failure leaves nothing
+    // half-logged-in in storage.
+    const loginMutation = useMutation({
+        mutationFn: async ({ phone, otp }: { phone: string; otp: string }): Promise<LoginResult> => {
+            const data = await loginApi({ phone, otp });
+            await getMe(data.access_token);
             await AsyncStorage.setMany({
                 [ACCESS_TOKEN_KEY]: data.access_token,
                 [REFRESH_TOKEN_KEY]: data.refresh_token,
             });
             setAccessToken(data.access_token);
             setRefreshToken(data.refresh_token);
-            await getMe(data.access_token);
             return {
                 message: data.message,
                 accessToken: data.access_token,
                 refreshToken: data.refresh_token,
             };
-        } finally {
-            setIsLoggingIn(false);
-        }
-    }, [getMe]);
+        },
+    });
+
+    const { mutateAsync: loginWithOtp } = loginMutation;
+    const login = useCallback(
+        (phone: string, otp: string) => loginWithOtp({ phone, otp }),
+        [loginWithOtp],
+    );
 
     useEffect(() => {
         (async () => {
@@ -309,7 +345,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     await AsyncStorage.removeMany([ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY]);
                     setAccessToken(null);
                     setRefreshToken(null);
-                    setUser(null);
+                    queryClient.removeQueries({ queryKey: queryKeys.me });
                 }
             } finally {
                 setIsBootstrapping(false);
@@ -356,6 +392,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
         };
     }, [accessToken, refreshAccessToken]);
+
+    const isRequestingOtp = otpMutation.isPending;
+    const isLoggingIn = loginMutation.isPending;
+    const isRefreshingToken = refreshMutation.isPending;
 
     const value = useMemo<AuthContextValue>(
         () => ({

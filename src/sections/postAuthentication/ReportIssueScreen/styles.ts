@@ -116,6 +116,32 @@ export default StyleSheet.create({
         color: colors.navy,
         padding: 0,
     },
+    descriptionBox: {
+        marginTop: moderateScale(10),
+        borderWidth: moderateScale(1),
+        borderColor: colors.border,
+        borderRadius: moderateScale(12),
+        paddingHorizontal: moderateScale(14),
+        paddingTop: moderateScale(12),
+        paddingBottom: moderateScale(8),
+    },
+    descriptionInput: {
+        minHeight: moderateScale(84),
+        fontSize: moderateScale(14),
+        color: colors.navy,
+        padding: 0,
+    },
+    descriptionCounter: {
+        marginTop: moderateScale(6),
+        alignSelf: 'flex-end',
+        fontSize: moderateScale(11),
+        color: colors.placeholder,
+    },
+    descriptionHint: {
+        marginTop: moderateScale(6),
+        fontSize: moderateScale(12),
+        color: colors.danger,
+    },
     submitErrorText: {
         marginTop: moderateScale(16),
         fontSize: moderateScale(13),

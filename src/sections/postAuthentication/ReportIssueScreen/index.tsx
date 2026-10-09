@@ -16,7 +16,7 @@ import Geolocation, { GeolocationError } from '@react-native-community/geolocati
 import { launchCamera, Asset } from 'react-native-image-picker';
 import { NavigationProp, useNavigation } from '@react-navigation/native';
 import Hero from '../../../components/Hero';
-import { useIssue, IssueType } from '../../../hooks/useIssue';
+import { IssueType, useIssueTypes, useReportIssue } from '../../../hooks/useIssue';
 import { appString } from '../../../utility/constants/appString';
 import { navigationString } from '../../../utility/constants/navigationString';
 import { themeColors } from '../../../utility/constants/themeColors';
@@ -33,17 +33,40 @@ type Coordinates = {
     longitude: number;
 };
 
+// How many times to retry a transient POSITION_UNAVAILABLE before treating it
+// as a real failure, and the gap between attempts — see captureLocationForPhoto.
+const MAX_LOCATION_ATTEMPTS = 5;
+// The first couple of attempts ask for a precise GPS fix; a GPS fix can take a
+// long time (or never resolve at all indoors), so remaining attempts fall
+// back to network/cell-based location, which resolves in a second or two and
+// is precise enough for reporting a civic issue's approximate location.
+const HIGH_ACCURACY_ATTEMPTS = 2;
+const LOCATION_RETRY_DELAY_MS = 1500;
+const DESCRIPTION_MAX_LENGTH = 500;
+
+// "Others" is a catch-all category, so the issue type alone doesn't say what
+// the problem is — a description is mandatory for it. Matched by name (the
+// backend has no flag for it), tolerating "Other"/"others" variants.
+const isOthersCategory = (issueType: IssueType | null) =>
+    Boolean(issueType && /^others?$/i.test(issueType.name.trim()));
+
 export default function ReportIssueScreen() {
     const navigation = useNavigation<NavigationProp<Record<string, object | undefined>>>();
     const {
-        issueTypes,
-        isLoadingIssueTypes,
-        issueTypesError,
-        loadIssueTypes,
-        isSubmitting,
-        submitError,
-        submitIssue,
-    } = useIssue();
+        data: issueTypesData,
+        isFetching: isFetchingIssueTypes,
+        error: issueTypesError,
+        refetch: refetchIssueTypes,
+    } = useIssueTypes();
+    const issueTypes = issueTypesData ?? [];
+    // "Fetching with nothing to show yet" rather than isPending, so a retry
+    // after an error shows the loading state again too.
+    const isLoadingIssueTypes = isFetchingIssueTypes && !issueTypesData;
+    const {
+        mutate: submitIssue,
+        isPending: isSubmitting,
+        error: submitError,
+    } = useReportIssue();
 
     const [photo, setPhoto] = useState<Asset | null>(null);
     const [location, setLocation] = useState<Coordinates | null>(null);
@@ -54,13 +77,20 @@ export default function ReportIssueScreen() {
     const [isIssueTypeModalVisible, setIsIssueTypeModalVisible] = useState(false);
 
     const [landmark, setLandmark] = useState('');
+    const [description, setDescription] = useState('');
 
     // Read synchronously inside captureLocationForPhoto, which runs after the
     // async camera round-trip — state set in handleCapturePhoto could still
     // be stale by then, a ref can't be.
     const hasPreciseLocationRef = useRef(true);
 
-    const isFormComplete = Boolean(photo?.uri && location && selectedIssueType);
+    const isDescriptionRequired = isOthersCategory(selectedIssueType);
+    const isFormComplete = Boolean(
+        photo?.uri &&
+            location &&
+            selectedIssueType &&
+            (!isDescriptionRequired || description.trim()),
+    );
 
     // Ask upfront, on screen load, so the system prompts are already
     // resolved by the time the user taps "capture photo" instead of
@@ -85,6 +115,21 @@ export default function ReportIssueScreen() {
             );
             return;
         }
+        if (error.code === error.TIMEOUT) {
+            // The provider stayed available the whole time but never produced a
+            // fix within our budget (e.g. weak signal indoors) — this is not the
+            // same failure as location services being off, so don't send the
+            // user to Settings for something toggling a switch won't fix.
+            Alert.alert(
+                appString.ReportIssueScreen.locationTimeoutTitle,
+                appString.ReportIssueScreen.locationTimeoutMessage,
+                [
+                    { text: appString.ReportIssueScreen.cancelButton, style: 'cancel' },
+                    { text: appString.ReportIssueScreen.retryButton, onPress: captureLocationForPhoto },
+                ],
+            );
+            return;
+        }
         Alert.alert(
             appString.ReportIssueScreen.locationServiceTitle,
             appString.ReportIssueScreen.locationServiceMessage,
@@ -100,43 +145,49 @@ export default function ReportIssueScreen() {
     // not a position fetched before the camera opened.
     const captureLocationForPhoto = () => {
         setIsFetchingLocation(true);
-        let resolved = false;
-        let pendingErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
         const finish = () => {
             setIsFetchingLocation(false);
             setIsCapturing(false);
         };
 
-        Geolocation.getCurrentPosition(
-            position => {
-                resolved = true;
-                if (pendingErrorTimer) {
-                    clearTimeout(pendingErrorTimer);
-                }
-                setLocation({
-                    latitude: position.coords.latitude,
-                    longitude: position.coords.longitude,
-                });
-                finish();
-            },
-            error => {
-                // The Play Services fused provider can report a transient
-                // "not available yet" error the instant a request starts,
-                // just before the real fix lands via the success callback a
-                // moment later — the native module treats that as terminal
-                // instead of ignoring it. Give success a brief window to
-                // still arrive and cancel this before alerting the user.
-                pendingErrorTimer = setTimeout(() => {
-                    if (resolved) {
+        // The Play Services fused provider frequently reports POSITION_UNAVAILABLE
+        // the instant a request starts — before it has actually acquired a fix —
+        // even though location services are genuinely on (this is a known
+        // limitation of @react-native-community/geolocation's fused-provider
+        // path: onLocationAvailability(false) fires eagerly). Treating that as
+        // terminal is what caused the "turn on location" alert to show up with
+        // location already on, so retry a few times, a beat apart, before
+        // concluding it's a real failure — switching to a network/cell fix
+        // (see HIGH_ACCURACY_ATTEMPTS above) partway through, since a GPS fix
+        // may simply never arrive indoors or under a weak signal. TIMEOUT (the
+        // provider stayed available but never produced a fix inside our own
+        // timeout) is a different, non-transient failure and is not retried
+        // here — handleLocationError surfaces a distinct message for it.
+        const attempt = (attemptNumber: number) => {
+            const useHighAccuracy = attemptNumber < HIGH_ACCURACY_ATTEMPTS && hasPreciseLocationRef.current;
+            Geolocation.getCurrentPosition(
+                position => {
+                    setLocation({
+                        latitude: position.coords.latitude,
+                        longitude: position.coords.longitude,
+                    });
+                    finish();
+                },
+                error => {
+                    const attemptsLeft = MAX_LOCATION_ATTEMPTS - attemptNumber - 1;
+                    if (error.code === error.POSITION_UNAVAILABLE && attemptsLeft > 0) {
+                        setTimeout(() => attempt(attemptNumber + 1), LOCATION_RETRY_DELAY_MS);
                         return;
                     }
                     finish();
                     handleLocationError(error);
-                }, 800);
-            },
-            { enableHighAccuracy: hasPreciseLocationRef.current, timeout: 15000, maximumAge: 0 },
-        );
+                },
+                { enableHighAccuracy: useHighAccuracy, timeout: 15000, maximumAge: 0 },
+            );
+        };
+
+        attempt(0);
     };
 
     const openCamera = () => {
@@ -207,33 +258,39 @@ export default function ReportIssueScreen() {
         setIsIssueTypeModalVisible(false);
     };
 
-    const handleSubmit = async () => {
+    const handleSubmit = () => {
         if (!isFormComplete || !photo?.uri || !location || !selectedIssueType) {
             return;
         }
-        const success = await submitIssue({
-            categoryId: selectedIssueType.id,
-            latitude: location.latitude,
-            longitude: location.longitude,
-            landmark,
-            photo,
-        });
-        if (success) {
-            Alert.alert(
-                appString.ReportIssueScreen.reportSuccessTitle,
-                appString.ReportIssueScreen.reportSuccessMessage,
-                [
-                    {
-                        text: appString.ReportIssueScreen.reportSuccessConfirmButton,
-                        onPress: () => navigation.navigate(navigationString.HistoryScreen),
-                    },
-                ],
-            );
-            setPhoto(null);
-            setLocation(null);
-            setSelectedIssueType(null);
-            setLandmark('');
-        }
+        submitIssue(
+            {
+                categoryId: selectedIssueType.id,
+                latitude: location.latitude,
+                longitude: location.longitude,
+                landmark,
+                description,
+                photo,
+            },
+            {
+                onSuccess: () => {
+                    Alert.alert(
+                        appString.ReportIssueScreen.reportSuccessTitle,
+                        appString.ReportIssueScreen.reportSuccessMessage,
+                        [
+                            {
+                                text: appString.ReportIssueScreen.reportSuccessConfirmButton,
+                                onPress: () => navigation.navigate(navigationString.HistoryScreen),
+                            },
+                        ],
+                    );
+                    setPhoto(null);
+                    setLocation(null);
+                    setSelectedIssueType(null);
+                    setLandmark('');
+                    setDescription('');
+                },
+            },
+        );
     };
 
     return (
@@ -285,7 +342,7 @@ export default function ReportIssueScreen() {
                         <TouchableOpacity
                             style={styles.fieldRow}
                             activeOpacity={0.85}
-                            onPress={() => (issueTypesError ? loadIssueTypes() : setIsIssueTypeModalVisible(true))}>
+                            onPress={() => (issueTypesError ? refetchIssueTypes() : setIsIssueTypeModalVisible(true))}>
                             <Icon
                                 name="alert-triangle"
                                 size={16}
@@ -299,7 +356,7 @@ export default function ReportIssueScreen() {
                                     </Text>
                                 ) : issueTypesError ? (
                                     <Text style={[styles.fieldRowPlaceholder, styles.fieldRowErrorText]}>
-                                        {issueTypesError}
+                                        {issueTypesError.message}
                                     </Text>
                                 ) : (
                                     <Text
@@ -372,7 +429,40 @@ export default function ReportIssueScreen() {
                         </View>
                     </View>
 
-                    {submitError ? <Text style={styles.submitErrorText}>{submitError}</Text> : null}
+                    <View style={styles.fieldGroup}>
+                        <Text style={styles.fieldLabel}>
+                            {appString.ReportIssueScreen.descriptionStep}{' '}
+                            {isDescriptionRequired ? (
+                                <Text style={styles.required}>*</Text>
+                            ) : (
+                                <Text style={styles.optional}>
+                                    {appString.ReportIssueScreen.descriptionOptional}
+                                </Text>
+                            )}
+                        </Text>
+                        <View style={styles.descriptionBox}>
+                            <TextInput
+                                style={styles.descriptionInput}
+                                placeholder={appString.ReportIssueScreen.descriptionPlaceholder}
+                                placeholderTextColor={themeColors.placeholder}
+                                value={description}
+                                onChangeText={setDescription}
+                                multiline
+                                textAlignVertical="top"
+                                maxLength={DESCRIPTION_MAX_LENGTH}
+                            />
+                            <Text style={styles.descriptionCounter}>
+                                {description.length}/{DESCRIPTION_MAX_LENGTH}
+                            </Text>
+                        </View>
+                        {isDescriptionRequired && !description.trim() ? (
+                            <Text style={styles.descriptionHint}>
+                                {appString.ReportIssueScreen.descriptionRequiredHint}
+                            </Text>
+                        ) : null}
+                    </View>
+
+                    {submitError ? <Text style={styles.submitErrorText}>{submitError.message}</Text> : null}
 
                     <TouchableOpacity
                         style={[
