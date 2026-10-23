@@ -156,7 +156,7 @@ export const useReportIssue = () => {
             formData.append('lat', String(payload.latitude));
             formData.append('lng', String(payload.longitude));
             if (payload.landmark.trim()) {
-                formData.append('address', payload.landmark.trim());
+                formData.append('landmark', payload.landmark.trim());
             }
             // NOTE: POST /issues/report doesn't declare a `description` field
             // yet (only category_id/lat/lng/address/landmark/photo), so the

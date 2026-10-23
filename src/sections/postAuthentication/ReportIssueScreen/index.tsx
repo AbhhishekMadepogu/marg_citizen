@@ -3,6 +3,8 @@ import {
     ActivityIndicator,
     Alert,
     Image,
+    Keyboard,
+    KeyboardAvoidingView,
     Modal,
     ScrollView,
     Text,
@@ -50,6 +52,11 @@ const DESCRIPTION_MAX_LENGTH = 500;
 const isOthersCategory = (issueType: IssueType | null) =>
     Boolean(issueType && /^others?$/i.test(issueType.name.trim()));
 
+// POST /issues/report rejects coordinates outside every configured authority
+// jurisdiction ("No authority jurisdiction covers coordinates lat=…, lng=…").
+// Matched by message (the error only carries the `detail` text, not a code).
+const isNoJurisdictionError = (error: Error) => /no authority jurisdiction covers/i.test(error.message);
+
 export default function ReportIssueScreen() {
     const navigation = useNavigation<NavigationProp<Record<string, object | undefined>>>();
     const {
@@ -83,6 +90,20 @@ export default function ReportIssueScreen() {
     // async camera round-trip — state set in handleCapturePhoto could still
     // be stale by then, a ref can't be.
     const hasPreciseLocationRef = useRef(true);
+
+    // The description box sits near the bottom of the form, so once the
+    // keyboard has opened (and KeyboardAvoidingView has shrunk the scroll
+    // area) scroll it — and the submit button below it — into view.
+    const scrollViewRef = useRef<ScrollView>(null);
+    const isDescriptionFocusedRef = useRef(false);
+    useEffect(() => {
+        const subscription = Keyboard.addListener('keyboardDidShow', () => {
+            if (isDescriptionFocusedRef.current) {
+                scrollViewRef.current?.scrollToEnd({ animated: true });
+            }
+        });
+        return () => subscription.remove();
+    }, []);
 
     const isDescriptionRequired = isOthersCategory(selectedIssueType);
     const isFormComplete = Boolean(
@@ -289,14 +310,29 @@ export default function ReportIssueScreen() {
                     setLandmark('');
                     setDescription('');
                 },
+                onError: error => {
+                    if (isNoJurisdictionError(error)) {
+                        Alert.alert(
+                            appString.ReportIssueScreen.noJurisdictionTitle,
+                            error.message,
+                            [{ text: appString.ReportIssueScreen.noJurisdictionConfirmButton }],
+                        );
+                    }
+                },
             },
         );
     };
 
     return (
-        <View style={styles.container}>
+        // 'padding' on Android too: with targetSdk 35+ the app is forced
+        // edge-to-edge on Android 15+, where the manifest's adjustResize no
+        // longer shrinks the window. On older Android adjustResize still
+        // applies, the view then sees no keyboard overlap, and adds none.
+        <KeyboardAvoidingView style={styles.container} behavior="padding">
             <ScrollView
+                ref={scrollViewRef}
                 contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}>
                 <Hero />
 
@@ -450,6 +486,12 @@ export default function ReportIssueScreen() {
                                 multiline
                                 textAlignVertical="top"
                                 maxLength={DESCRIPTION_MAX_LENGTH}
+                                onFocus={() => {
+                                    isDescriptionFocusedRef.current = true;
+                                }}
+                                onBlur={() => {
+                                    isDescriptionFocusedRef.current = false;
+                                }}
                             />
                             <Text style={styles.descriptionCounter}>
                                 {description.length}/{DESCRIPTION_MAX_LENGTH}
@@ -462,7 +504,10 @@ export default function ReportIssueScreen() {
                         ) : null}
                     </View>
 
-                    {submitError ? <Text style={styles.submitErrorText}>{submitError.message}</Text> : null}
+                    {/* The no-jurisdiction error is shown as an alert instead. */}
+                    {submitError && !isNoJurisdictionError(submitError) ? (
+                        <Text style={styles.submitErrorText}>{submitError.message}</Text>
+                    ) : null}
 
                     <TouchableOpacity
                         style={[
@@ -523,6 +568,6 @@ export default function ReportIssueScreen() {
                     </TouchableOpacity>
                 </TouchableOpacity>
             </Modal>
-        </View>
+        </KeyboardAvoidingView>
     );
 }

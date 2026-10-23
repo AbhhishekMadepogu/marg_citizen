@@ -65,6 +65,8 @@ export const appString = {
     reportSuccessMessage: 'Your issue has been reported successfully.',
     reportSuccessConfirmButton: 'OK',
     reportErrorFallback: 'Failed to report the issue. Please try again.',
+    noJurisdictionTitle: 'Area Not Covered',
+    noJurisdictionConfirmButton: 'OK',
   },
   historyScreen: {
     tabLabel: 'History',

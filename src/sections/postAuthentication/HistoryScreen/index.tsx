@@ -2,7 +2,6 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
-    Image,
     LayoutAnimation,
     Modal,
     Platform,
@@ -13,6 +12,7 @@ import {
     View,
 } from 'react-native';
 import { NavigationProp, useFocusEffect, useNavigation } from '@react-navigation/native';
+import FastImage from '@d11/react-native-fast-image';
 import Icon from 'react-native-vector-icons/Feather';
 import Hero from '../../../components/Hero';
 import ReportCardSkeleton from '../../../components/ReportCardSkeleton';
@@ -410,14 +410,14 @@ export default function HistoryScreen() {
                         <Icon name="x" size={26} color={themeColors.white} />
                     </TouchableOpacity>
                     {viewingPhotoUri ? (
-                        <Image
+                        <FastImage
                             source={{
                                 uri: viewingPhotoUri,
                                 headers: authHeader ? { Authorization: authHeader } : undefined,
+                                cache: FastImage.cacheControl.immutable,
                             }}
                             style={styles.photoViewerImage}
-                            resizeMode="contain"
-                            resizeMethod="resize"
+                            resizeMode={FastImage.resizeMode.contain}
                             onLoadEnd={() => setIsViewingPhotoLoading(false)}
                         />
                     ) : null}

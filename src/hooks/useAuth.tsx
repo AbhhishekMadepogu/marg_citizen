@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import FastImage from '@d11/react-native-fast-image';
 import React, {
     createContext,
     useCallback,
@@ -207,6 +208,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Drop every cached response (profile, my-reports, …) so a different
         // citizen logging in on this device never sees the previous one's data.
         queryClient.clear();
+        // Same for issue photos cached by FastImage (memory + disk).
+        await Promise.all([FastImage.clearMemoryCache(), FastImage.clearDiskCache()]).catch(
+            () => {},
+        );
     }, [queryClient]);
 
     // Rotates the refresh token and issues a new access token. A 401 means

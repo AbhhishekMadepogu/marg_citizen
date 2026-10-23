@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Image, ImageStyle, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import FastImage, { ImageStyle } from '@d11/react-native-fast-image';
 import Icon from 'react-native-vector-icons/Feather';
 import Skeleton from '../Skeleton';
 import { themeColors } from '../../utility/constants/themeColors';
@@ -33,15 +34,22 @@ export default function ReportPhoto({ uri, authHeader, style }: ReportPhotoProps
 
     return (
         <View style={boxStyle}>
-            <Image
-                source={{ uri, headers: authHeader ? { Authorization: authHeader } : undefined }}
+            <FastImage
+                // Cached on disk + in memory keyed by URL alone (not the
+                // Authorization header), so a refreshed token still hits the
+                // cache. "immutable" is safe because a given issue's
+                // before/after photo never changes once uploaded. Failed
+                // loads (the 404 before an "after" photo exists) aren't
+                // cached, so the photo shows up once it's uploaded.
+                // FastImage also downsamples full-resolution camera photos
+                // (e.g. 4080x3060) to the view's size while decoding.
+                source={{
+                    uri,
+                    headers: authHeader ? { Authorization: authHeader } : undefined,
+                    cache: FastImage.cacheControl.immutable,
+                }}
                 style={StyleSheet.absoluteFill}
-                resizeMode="cover"
-                // Field-staff "after" photos arrive at full camera resolution
-                // (e.g. 4080x3060 ≈ 50 MB decoded). Android won't draw a
-                // bitmap that large into a small view, so have it downsample
-                // to the view's size while decoding instead.
-                resizeMethod="resize"
+                resizeMode={FastImage.resizeMode.cover}
                 onLoad={() => setLoaded(true)}
                 onError={() => setFailed(true)}
             />

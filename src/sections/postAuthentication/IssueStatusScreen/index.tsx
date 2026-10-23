@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
     ActivityIndicator,
-    Image,
     Linking,
     Modal,
     Platform,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationProp, RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import FastImage from '@d11/react-native-fast-image';
 import Icon from 'react-native-vector-icons/Feather';
 import ReportPhoto from '../../../components/ReportPhoto';
 import { useAuth } from '../../../hooks/useAuth';
@@ -522,14 +522,14 @@ export default function IssueStatusScreen() {
                         <Icon name="x" size={26} color={themeColors.white} />
                     </TouchableOpacity>
                     {viewingPhotoUri ? (
-                        <Image
+                        <FastImage
                             source={{
                                 uri: viewingPhotoUri,
                                 headers: authHeader ? { Authorization: authHeader } : undefined,
+                                cache: FastImage.cacheControl.immutable,
                             }}
                             style={styles.photoViewerImage}
-                            resizeMode="contain"
-                            resizeMethod="resize"
+                            resizeMode={FastImage.resizeMode.contain}
                             onLoadEnd={() => setIsViewingPhotoLoading(false)}
                         />
                     ) : null}
