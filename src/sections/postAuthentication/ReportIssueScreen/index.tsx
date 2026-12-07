@@ -245,15 +245,18 @@ export default function ReportIssueScreen() {
       },
     );
   };
-  const handlePhotoValidation = (data: any, asset: Asset) => {
-    // 1. Clear image: accept without showing an alert.
-    if (data.is_clear === true) {
-      acceptPhoto(asset);
-      return;
-    }
+  const normalizeCategory = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-    // 2. Blurry and moderate-quality image.
-    if (data.is_blur === true && data.is_moderate === true) {
+  const handlePhotoValidation = (data: any, asset: Asset) => {
+    setIsCapturing(false);
+    console.log('VALIDATION RESPONSE:', JSON.stringify(data, null, 2));
+    console.log('SELECTED ISSUE TYPE:', selectedIssueType?.name);
+
+    const blurStatus = data.blur_status;
+
+    // 1. Image quality warning
+    if (blurStatus?.is_blur === true || blurStatus?.is_moderate === true) {
       showPhotoDecision(
         'Image Quality Warning',
         'The captured image may not be clear enough. Do you want to retake the photo or proceed anyway?',
@@ -262,8 +265,8 @@ export default function ReportIssueScreen() {
       return;
     }
 
-    // 3. AI couldn't identify any issue.
-    if (Array.isArray(data.detections) && data.detections.length === 0) {
+    // 2. No detections
+    if (!Array.isArray(data.detections) || data.detections.length === 0) {
       showPhotoDecision(
         'No Issue Type Found',
         "We couldn't identify an issue in this image. Please capture another photo or proceed anyway.",
@@ -272,9 +275,39 @@ export default function ReportIssueScreen() {
       return;
     }
 
-    // 4. Compare AI detection with user-selected issue type.
-    // Category comparison will be added using your actual
-    // detections response structure.
+    // 3. Compare detected categories with selected issue type
+    const selectedCategory = normalizeCategory(selectedIssueType?.name ?? '');
+
+    const detectedCategories = data.detections
+      .map((detection: any) => detection.class_name)
+      .filter(
+        (category: unknown): category is string => typeof category === 'string',
+      )
+      .map((category: string) => normalizeCategory(category));
+
+    console.log('SELECTED CATEGORY:', selectedCategory);
+    console.log('DETECTED CATEGORIES:', detectedCategories);
+
+    if (
+      selectedCategory &&
+      detectedCategories.length > 0 &&
+      !detectedCategories.includes(selectedCategory)
+    ) {
+      const detectedNames = data.detections
+        .map((detection: any) => detection.class_name)
+        .filter(Boolean)
+        .join(', ');
+
+      showPhotoDecision(
+        'Issue Type Mismatch',
+        'The selected issue type isn’t detected from the image. Would you like to retake the photo or continue anyway?',
+        asset,
+      );
+      return;
+    }
+
+    // 4. Image quality is clear and the category matches
+    acceptPhoto(asset);
   };
   const acceptPhoto = (asset: Asset) => {
     setPhoto(asset);
