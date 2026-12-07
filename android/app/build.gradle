@@ -18,6 +18,9 @@ apply from: "../../node_modules/react-native-config/android/dotenv.gradle"
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
 react {
+    nodeExecutableAndArgs = [
+            "/Users/abhisheki-hub/.nvm/versions/node/v22.4.1/bin/node"
+    ]
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
     // root = file("../../")
