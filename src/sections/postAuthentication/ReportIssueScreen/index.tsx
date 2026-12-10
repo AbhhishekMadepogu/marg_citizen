@@ -6,6 +6,8 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  PermissionsAndroid,
+  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -25,6 +27,7 @@ import {
   useIssueTypes,
   useReportIssue,
   useValidateIssuePhoto,
+  useTranscribeVoice,
 } from '../../../hooks/useIssue';
 import { appString } from '../../../utility/constants/appString';
 import { navigationString } from '../../../utility/constants/navigationString';
@@ -36,7 +39,11 @@ import {
   requestLocationPermission,
 } from '../../../utility/helper/helper';
 import styles from './styles';
-
+import Sound, {
+  AVEncoderAudioQualityIOSType,
+  AudioEncoderAndroidType,
+  AudioSourceAndroidType,
+} from 'react-native-nitro-sound';
 type Coordinates = {
   latitude: number;
   longitude: number;
@@ -88,7 +95,115 @@ export default function ReportIssueScreen() {
 
   const [landmark, setLandmark] = useState('');
   const [description, setDescription] = useState('');
+  const {
+    mutateAsync: transcribeVoice,
+    isPending: isTranscribing,
+    error: transcribeError,
+  } = useTranscribeVoice();
+  const audioSet = {
+    AudioSamplingRate: 16000,
+    AudioEncodingBitRate: 64000,
+    AudioChannels: 1,
 
+    AVSampleRateKeyIOS: 16000,
+    AVFormatIDKeyIOS: 'aac',
+    AVEncoderAudioQualityKeyIOS: AVEncoderAudioQualityIOSType.medium,
+    AVNumberOfChannelsKeyIOS: 1,
+
+    AudioEncoderAndroid: AudioEncoderAndroidType.AAC,
+    AudioSourceAndroid: AudioSourceAndroidType.MIC,
+  };
+  const [isRecording, setIsRecording] = useState(false);
+  const [isStartingRecording, setIsStartingRecording] = useState(false);
+  const [recordTime, setRecordTime] = useState('00:00');
+  const requestMicrophonePermission = async () => {
+    if (Platform.OS !== 'android') {
+      return true;
+    }
+
+    const permission = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      {
+        title: 'Microphone Permission',
+        message:
+          'MARG needs microphone access to record your issue description.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Cancel',
+      },
+    );
+
+    return permission === PermissionsAndroid.RESULTS.GRANTED;
+  };
+
+  const startVoiceRecording = async () => {
+    try {
+      const granted = await requestMicrophonePermission();
+
+      if (!granted) {
+        Alert.alert(
+          'Permission Required',
+          'Please allow microphone access to record your description.',
+        );
+        return;
+      }
+
+      setIsStartingRecording(true);
+      setRecordTime('00:00');
+
+      const path = await Sound.startRecorder(undefined, audioSet);
+
+      Sound.addRecordBackListener(e => {
+        setRecordTime(Sound.mmss(Math.floor(e.currentPosition / 1000)));
+      });
+
+      setIsRecording(true);
+      console.log('Recording started:', path);
+    } catch (error) {
+      Alert.alert(
+        'Recording Error',
+        error instanceof Error ? error.message : 'Unable to start recording.',
+      );
+    } finally {
+      setIsStartingRecording(false);
+    }
+  };
+
+  const stopVoiceRecording = async () => {
+    try {
+      const audioPath = await Sound.stopRecorder();
+
+      Sound.removeRecordBackListener();
+      setIsRecording(false);
+
+      if (!audioPath || audioPath === 'recorder already stopped') {
+        throw new Error('No audio recording was created.');
+      }
+
+      const audioUri = audioPath.startsWith('file://')
+        ? audioPath
+        : `file://${audioPath}`;
+
+      const result = await transcribeVoice({
+        audio: {
+          uri: audioUri,
+          type: 'audio/mp4',
+          name: Platform.OS === 'ios' ? 'voice-note.m4a' : 'voice-note.mp4',
+        },
+      });
+      console.log(audioUri);
+      console.log(audioPath);
+      setDescription(result.description);
+
+      console.log('Transcription:', result);
+    } catch (error) {
+      Alert.alert(
+        'Transcription Failed',
+        error instanceof Error
+          ? error.message
+          : 'Unable to transcribe your voice note.',
+      );
+    }
+  };
   const hasPreciseLocationRef = useRef(true);
 
   const scrollViewRef = useRef<ScrollView>(null);
@@ -632,6 +747,58 @@ export default function ReportIssueScreen() {
                   isDescriptionFocusedRef.current = false;
                 }}
               />
+
+              {/* Voice recording button */}
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={isStartingRecording || isTranscribing}
+                onPress={isRecording ? stopVoiceRecording : startVoiceRecording}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  alignSelf: 'flex-start',
+                  backgroundColor: isRecording
+                    ? '#FEE2E2'
+                    : themeColors.primary,
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 8,
+                  marginTop: 10,
+                  opacity: isStartingRecording || isTranscribing ? 0.6 : 1,
+                }}
+              >
+                {isStartingRecording || isTranscribing ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={isRecording ? '#DC2626' : themeColors.white}
+                  />
+                ) : (
+                  <Icon
+                    name={isRecording ? 'square' : 'mic'}
+                    size={16}
+                    color={isRecording ? '#DC2626' : themeColors.white}
+                  />
+                )}
+
+                <Text
+                  style={{
+                    marginLeft: 8,
+                    color: isRecording ? '#DC2626' : themeColors.white,
+                    fontWeight: '600',
+                    fontSize: 13,
+                  }}
+                >
+                  {isStartingRecording
+                    ? 'Starting...'
+                    : isTranscribing
+                    ? 'Converting voice to text...'
+                    : isRecording
+                    ? `Stop Recording (${recordTime})`
+                    : 'Describe using Voice'}
+                </Text>
+              </TouchableOpacity>
+
               <Text style={styles.descriptionCounter}>
                 {description.length}/{DESCRIPTION_MAX_LENGTH}
               </Text>

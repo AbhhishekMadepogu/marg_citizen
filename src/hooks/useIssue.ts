@@ -1,10 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Asset } from "react-native-image-picker";
-import { useAuth } from "./useAuth";
-import { API_BASE_URL } from "../utility/constants/apiConfig";
-import { queryKeys } from "../utility/constants/queryKeys";
-import { extractErrorMessage } from "../utility/api";
-import { appString } from "../utility/constants/appString";
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Asset } from 'react-native-image-picker';
+import { useAuth } from './useAuth';
+import { API_BASE_URL } from '../utility/constants/apiConfig';
+import { queryKeys } from '../utility/constants/queryKeys';
+import { extractErrorMessage } from '../utility/api';
+import { appString } from '../utility/constants/appString';
 
 export type IssueType = {
   id: string;
@@ -12,11 +12,11 @@ export type IssueType = {
 };
 
 export type MyReportStatus =
-  | "REPORTED"
-  | "ASSIGNED"
-  | "IN_PROGRESS"
-  | "RESOLVED"
-  | "REJECTED";
+  | 'REPORTED'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'RESOLVED'
+  | 'REJECTED';
 
 type MyReportApiResponse = {
   id: string;
@@ -80,7 +80,21 @@ export type PhotoValidationResponse = {
 type ValidateIssuePhotoPayload = {
   photo: Asset;
 };
-export const getIssueMediaUrl = (issueId: string, type: "before" | "after") =>
+export type VoiceTranscriptionResponse = {
+  description: string;
+  original_text: string;
+  language: string;
+};
+
+type TranscribeVoicePayload = {
+  audio: {
+    uri: string;
+    type?: string;
+    name?: string;
+  };
+  lang?: string;
+};
+export const getIssueMediaUrl = (issueId: string, type: 'before' | 'after') =>
   `${API_BASE_URL}/media/${issueId}/${type}`;
 
 const mapMyReport = (item: MyReportApiResponse): MyReport => ({
@@ -157,26 +171,26 @@ export const useReportIssue = () => {
   return useMutation({
     mutationFn: async (payload: ReportIssuePayload): Promise<void> => {
       const formData = new FormData();
-      formData.append("category_id", payload.categoryId);
-      formData.append("lat", String(payload.latitude));
-      formData.append("lng", String(payload.longitude));
+      formData.append('category_id', payload.categoryId);
+      formData.append('lat', String(payload.latitude));
+      formData.append('lng', String(payload.longitude));
       if (payload.landmark.trim()) {
-        formData.append("landmark", payload.landmark.trim());
+        formData.append('landmark', payload.landmark.trim());
       }
       // NOTE: POST /issues/report doesn't declare a `description` field
       // yet (only category_id/lat/lng/address/landmark/photo), so the
       // backend currently drops it — it needs adding server-side.
       if (payload.description.trim()) {
-        formData.append("description", payload.description.trim());
+        formData.append('description', payload.description.trim());
       }
-      formData.append("photo", {
+      formData.append('photo', {
         uri: payload.photo.uri,
-        type: payload.photo.type ?? "image/jpeg",
-        name: payload.photo.fileName ?? "issue-photo.jpg",
+        type: payload.photo.type ?? 'image/jpeg',
+        name: payload.photo.fileName ?? 'issue-photo.jpg',
       } as unknown as Blob);
 
       const response = await authFetch(`${API_BASE_URL}/issues/report`, {
-        method: "POST",
+        method: 'POST',
         body: formData,
       });
       if (!response.ok) {
@@ -192,6 +206,49 @@ export const useReportIssue = () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.myReports }),
   });
 };
+// POST /issues/transcribe — transcribe voice note into English description.
+export const useTranscribeVoice = () => {
+  const { authFetch } = useAuth();
+
+  return useMutation({
+    mutationFn: async (
+      payload: TranscribeVoicePayload,
+    ): Promise<VoiceTranscriptionResponse> => {
+      if (!payload.audio.uri) {
+        throw new Error('Please record an audio note.');
+      }
+
+      const formData = new FormData();
+
+      formData.append('audio', {
+        uri: payload.audio.uri,
+        type: payload.audio.type ?? 'audio/m4a',
+        name: payload.audio.name ?? 'voice-note.m4a',
+      } as unknown as Blob);
+
+      // Optional language parameter
+      if (payload.lang) {
+        formData.append('lang', payload.lang);
+      }
+
+      const response = await authFetch(`${API_BASE_URL}/issues/transcribe`, {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          await extractErrorMessage(
+            response,
+            'Unable to transcribe voice note. Please try again.',
+          ),
+        );
+      }
+
+      return response.json();
+    },
+  });
+};
 // POST /issues/validate-photo — validate an issue photo using the AI detector.
 export const useValidateIssuePhoto = () => {
   const { authFetch } = useAuth();
@@ -201,21 +258,21 @@ export const useValidateIssuePhoto = () => {
       payload: ValidateIssuePhotoPayload,
     ): Promise<PhotoValidationResponse> => {
       if (!payload.photo.uri) {
-        throw new Error("Please select a photo to validate.");
+        throw new Error('Please select a photo to validate.');
       }
 
       const formData = new FormData();
 
-      formData.append("photo", {
+      formData.append('photo', {
         uri: payload.photo.uri,
-        type: payload.photo.type ?? "image/jpeg",
-        name: payload.photo.fileName ?? "issue-photo.jpg",
+        type: payload.photo.type ?? 'image/jpeg',
+        name: payload.photo.fileName ?? 'issue-photo.jpg',
       } as unknown as Blob);
 
       const response = await authFetch(
         `${API_BASE_URL}/issues/validate-photo`,
         {
-          method: "POST",
+          method: 'POST',
           body: formData,
         },
       );
@@ -224,7 +281,7 @@ export const useValidateIssuePhoto = () => {
         throw new Error(
           await extractErrorMessage(
             response,
-            "Unable to validate photo. Please try again.",
+            'Unable to validate photo. Please try again.',
           ),
         );
       }
